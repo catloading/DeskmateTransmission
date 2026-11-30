@@ -15,11 +15,19 @@ namespace DeskLink.Tests
         private const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         private static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
 
+        private static readonly string Current = typeof(MainWindow).Assembly.GetName().Version.ToString(2);
+
+        private static string LegacyVersion(Version version)
+        {
+            Check(version == new Version(2, 0, 0, 0) || version == new Version(2, 2, 0, 0), "Expected an original 2.0 or 2.2 executable");
+            return version.ToString(2);
+        }
+
         internal static void OldHost(string root, string release)
         {
             // Execute the historical binary in its own process; never synthesize its handshake or saved identity.
             var old = Assembly.LoadFile(release);
-            Check(old.GetName().Version == new Version(2, 0, 0, 0), "Expected the original 2.0 release");
+            string legacy = LegacyVersion(old.GetName().Version);
             object Create(string name, params object[] args) => Activator.CreateInstance(old.GetType("DeskLink." + name, true), Members, null, args, null);
             object Property(object o, string name) => o.GetType().GetProperty(name, Members).GetValue(o);
             object Call(object o, string name, params object[] args) => o.GetType().GetMethod(name, Members).Invoke(o, args);
@@ -27,7 +35,7 @@ namespace DeskLink.Tests
             var saved = Create("LocalStore", profile);
             var history = Create("ChatItem");
             foreach (var entry in new System.Collections.Generic.Dictionary<string, object> {
-                { "Id", Guid.NewGuid() }, { "Utc", DateTime.UtcNow }, { "Content", "保留 2.0 的历史" }, { "Peer", "老电脑" } })
+                { "Id", Guid.NewGuid() }, { "Utc", DateTime.UtcNow }, { "Content", "保留 " + legacy + " 的历史" }, { "Peer", "老电脑" } })
                 history.GetType().GetProperty(entry.Key, Members).SetValue(history, entry.Value);
             Call(saved, "Save", history);
             using (var net = (IDisposable)Create("Transfer.DeviceNetwork", profile, "旧版"))
@@ -39,21 +47,26 @@ namespace DeskLink.Tests
                 Check(accepted.Wait(30000), "Old pairing timed out");
                 var peer = Property(accepted, "Result");
                 Call(net, "Remember", peer);
-                using (var link = (IDisposable)Create("Transfer.TransferSession", peer, new Func<string>(() => inbox)))
+                var folder = new Func<string>(() => inbox);
+                Call(saved, "SetFolder", inbox);
+                using (var link = (IDisposable)(legacy == "2.0" ? Create("Transfer.TransferSession", peer, folder) :
+                    Create("Transfer.TransferSession", peer, folder, saved)))
                 {
                     Call(link, "Start");
-                    Call(link, "SendText", Guid.NewGuid(), "来自 2.0");
+                    if (legacy == "2.2") Check(((Task<bool>)Call(link, "Negotiate")).GetAwaiter().GetResult(), "2.2 failed delivery negotiation");
+                    Call(link, legacy == "2.0" ? "SendText" : "SendDurableText", Guid.NewGuid(), "来自 " + legacy);
                     Call(link, "SendFile", Guid.NewGuid(), Path.Combine(root, "old.txt"), null);
                     Check(SpinWait.SpinUntil(() => File.Exists(Path.Combine(root, "finished")), 30000), "Mixed-version file timed out");
-                    Check(File.ReadAllText(Path.Combine(inbox, "new.txt")) == "2.2", "Old peer received wrong bytes");
+                    Check(File.ReadAllText(Path.Combine(inbox, "new.txt")) == Current, "Old peer received wrong bytes");
                 }
             }
         }
 
         internal static void Run(string root, string release)
         {
-            File.WriteAllText(Path.Combine(root, "new.txt"), "2.2");
-            File.WriteAllText(Path.Combine(root, "old.txt"), "2.0");
+            string legacy = LegacyVersion(AssemblyName.GetAssemblyName(release).Version);
+            File.WriteAllText(Path.Combine(root, "new.txt"), Current);
+            File.WriteAllText(Path.Combine(root, "old.txt"), legacy);
             string current = Path.Combine(root, "new");
             using (var child = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName,
                 "v2-host \"" + root + "\" \"" + release + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true }))
@@ -67,15 +80,19 @@ namespace DeskLink.Tests
                     {
                         var peer = Pairing.Join(addr[0], addr[1], "新版", CancellationToken.None, net.Local);
                         net.Remember(peer);
-                        using (var link = new TransferSession(peer, () => Path.Combine(root, "new-in"), new LocalStore(current)))
+                        using (var link = new TransferSession(peer, () => Path.Combine(root, "new-in"), new LocalStore(current), true))
                         {
                             var incoming = new ConcurrentQueue<Received>(); link.ItemReceived += incoming.Enqueue;
                             link.Start();
-                            Check(!link.Negotiate().GetAwaiter().GetResult() && link.Connected, "Old peer did not accept capability fallback");
-                            link.SendText(Guid.NewGuid(), "来自 2.2"); link.SendFile(Guid.NewGuid(), Path.Combine(root, "new.txt"), null);
-                            Check(SpinWait.SpinUntil(() => incoming.Any(r => r.Content == "来自 2.0") && File.Exists(Path.Combine(root, "new-in", "old.txt")), 15000),
+                            bool durable = link.Negotiate().GetAwaiter().GetResult();
+                            Check(durable == (legacy == "2.2") && link.Connected, "Incorrect mixed-version delivery negotiation");
+                            if (durable) link.SendDurableText(Guid.NewGuid(), "来自 " + Current);
+                            else link.SendText(Guid.NewGuid(), "来自 " + Current);
+                            link.SendFile(Guid.NewGuid(), Path.Combine(root, "new.txt"), null);
+                            Check(SpinWait.SpinUntil(() => incoming.Any(r => r.Content == "来自 " + legacy) && File.Exists(Path.Combine(root, "new-in", "old.txt")), 15000),
                                 "New peer did not receive the legacy message/file");
-                            Check(File.ReadAllText(Path.Combine(root, "new-in", "old.txt")) == "2.0", "Mixed-version payload mismatch");
+                            Check(File.ReadAllText(Path.Combine(root, "new-in", "old.txt")) == legacy, "Mixed-version payload mismatch");
+                            Check(!link.SupportsAssistance, "Legacy peer advertised screen assistance");
                             File.WriteAllText(Path.Combine(root, "finished"), "");
                             Check(child.WaitForExit(20000), "Old host did not finish");
                             Check(child.ExitCode == 0, child.StandardError.ReadToEnd());
@@ -85,7 +102,7 @@ namespace DeskLink.Tests
                 finally { if (!child.HasExited) { child.Kill(); child.WaitForExit(); } }
             }
             string oldProfile = Path.Combine(root, "old");
-            Check(new LocalStore(oldProfile).Load().Any(i => i.Content == "保留 2.0 的历史"), "2.0 history did not migrate");
+            Check(new LocalStore(oldProfile).Load().Any(i => i.Content == "保留 " + legacy + " 的历史"), "Old history did not migrate");
             using (var a = new DeviceNetwork(current, "新版"))
             using (var b = new DeviceNetwork(oldProfile, "已升级"))
             {
@@ -100,7 +117,7 @@ namespace DeskLink.Tests
                     net.Start(); return result;
                 }
                 var left = Connect(a, current); var right = Connect(b, oldProfile);
-                Check(Task.WaitAll(new Task[] { left.Task, right.Task }, 30000), "Upgrade did not reuse the saved 2.0 pairing");
+                Check(Task.WaitAll(new Task[] { left.Task, right.Task }, 30000), "Upgrade did not reuse the saved pairing");
                 using (var l = left.Task.Result)
                 using (var r = right.Task.Result)
                 {
@@ -109,7 +126,7 @@ namespace DeskLink.Tests
                     Check(new LocalStore(oldProfile).Load().Any(i => i.Content == "升级后自动连接"), "Delivery after upgrade failed");
                 }
             }
-            Console.WriteLine("PASS: original 2.0 executable and 2.2 exchanged text/files in both directions, then 2.2 reused the original encrypted history and device pairing after upgrade.");
+            Console.WriteLine("PASS: original " + legacy + " executable and " + Current + " exchanged text/files, skipped unavailable screen assistance and reused the original history and device pairing after upgrade.");
         }
     }
 }

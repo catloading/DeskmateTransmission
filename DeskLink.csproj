@@ -27,12 +27,19 @@
     <Reference Include="System.Xaml" />
     <Reference Include="System.Xml" />
     <Reference Include="WindowsBase" />
+    <Reference Include="WindowsFormsIntegration" />
     <Reference Include="PresentationCore" />
     <Reference Include="PresentationFramework" />
   </ItemGroup>
   <ItemGroup>
+    <COMReference Include="RDPCOMAPILib">
+      <Guid>{CC802D05-AE07-4C15-B496-DB9D22AA0A84}</Guid>
+      <VersionMajor>1</VersionMajor><VersionMinor>0</VersionMinor><Lcid>0</Lcid>
+      <WrapperTool>tlbimp</WrapperTool><EmbedInteropTypes>true</EmbedInteropTypes><Private>false</Private>
+    </COMReference>
     <ApplicationDefinition Include="App.xaml" />
     <Page Include="MainWindow.xaml" />
+    <Page Include="Assistance/AssistanceWindow.xaml" />
     <Page Include="PairWindow.xaml" />
     <Page Include="FileHistoryWindow.xaml" />
     <Page Include="ImagePreviewWindow.xaml" />
@@ -45,6 +52,7 @@
     <Compile Include="History.cs" />
     <Compile Include="Conversation.cs" />
     <Compile Include="Transfer\*.cs" />
+    <Compile Include="Assistance\*.cs" />
     <Resource Include="Assets\desklink.ico" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

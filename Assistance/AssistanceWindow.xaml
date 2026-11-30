@@ -1,0 +1,21 @@
+<Window x:Class="DeskLink.Assistance.AssistanceWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wfi="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
+    Title="远程协助" Width="454" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="True"
+    WindowStartupLocation="CenterScreen" Background="#FAFBF8" Foreground="{StaticResource Ink}"
+    FontFamily="{StaticResource UiFont}" Icon="/同桌传;component/Assets/desklink.ico" UseLayoutRounding="True">
+  <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <StackPanel Margin="18,14,18,14">
+      <TextBlock x:Name="Heading" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <TextBlock x:Name="Detail" Style="{StaticResource Quiet}" Margin="0,5,0,9" TextWrapping="Wrap"/>
+      <WrapPanel HorizontalAlignment="Right">
+        <Button x:Name="EndButton" Click="EndClicked" Content="取消" Margin="0,0,6,0"/>
+        <Button x:Name="ViewButton" Click="GrantView" Content="仅共享屏幕" Style="{StaticResource Primary}" Margin="0,0,6,0" Visibility="Collapsed"/>
+        <Button x:Name="ControlButton" Click="GrantControl" Content="允许键鼠控制" Visibility="Collapsed"/>
+      </WrapPanel>
+    </StackPanel>
+    <Border Grid.Row="1" x:Name="Viewport" Visibility="Collapsed" Background="#182420">
+      <wfi:WindowsFormsHost x:Name="DesktopSurface"/>
+    </Border>
+  </Grid>
+</Window>

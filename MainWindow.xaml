@@ -101,6 +101,7 @@
               Margin="5,0,0,0" Visibility="Collapsed" AutomationProperties.Name="设备选项" ToolTip="设备选项" Click="DeviceOptions">
             <Button.ContextMenu><ContextMenu><MenuItem Header="取消与此设备的配对" Click="ForgetDevice"/></ContextMenu></Button.ContextMenu>
           </Button>
+          <Button x:Name="AssistButton" DockPanel.Dock="Right" Content="远程协助" Click="RequestAssistance" Style="{StaticResource TextButton}" VerticalAlignment="Center" Margin="4,0" ToolTipService.ShowOnDisabled="True" Visibility="Collapsed"/>
           <Button x:Name="FileHistory" DockPanel.Dock="Right" Content="会话文件" Click="ShowFiles" Style="{StaticResource TextButton}" VerticalAlignment="Center" Margin="4,0"/>
           <Button x:Name="HeaderAction" DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource TextButton}" Visibility="Collapsed" Click="DeviceAction" Margin="6,0,0,0"/>
           <Border x:Name="StatusBadge" DockPanel.Dock="Right" VerticalAlignment="Center" CornerRadius="14" Background="#E9EEE7" Padding="10,5">

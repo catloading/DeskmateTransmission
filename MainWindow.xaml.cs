@@ -219,6 +219,9 @@ namespace DeskLink
             Draft.IsEnabled = c != null;
             DraftHint.Text = online ? "输入消息…" : c == null ? "选择设备后输入消息…" : "可先写草稿，连接后发送…";
             FolderSend.IsEnabled = FileButton.IsEnabled = CanSend(c);
+            AssistButton.Visibility = trusted && online ? Visibility.Visible : Visibility.Collapsed;
+            AssistButton.IsEnabled = CanAssist(c, c?.Session);
+            AssistButton.ToolTip = AssistButton.IsEnabled ? "请求查看或操作对方的当前桌面" : "两端需要支持 Windows 桌面共享的同桌传 2.3 或更新版本";
             FileHistory.IsEnabled = c != null;
             if (trusted && !online) DraftHint.Text = "输入后加入待发送队列…";
             SendButton.IsEnabled = CanSend(c) && !string.IsNullOrWhiteSpace(Draft.Text);
@@ -256,7 +259,8 @@ namespace DeskLink
             if (closing) { peer.Dispose(); network?.Release(peer); return; }
             var c = GetConversation(peer.Device?.Id ?? LegacyKey(peer.Name), peer.Name);
             if (c.Online) { peer.Dispose(); network?.Release(peer); return; }
-            var link = new TransferSession(peer, () => store.Folder, store);
+            var link = new TransferSession(peer, () => store.Folder, store, Assistance.DesktopSharing.Available);
+            ConfigureAssistance(c, link);
             c.Name = peer.Name;
             c.Session = link;
             c.LegacyLive = false;
@@ -271,6 +275,7 @@ namespace DeskLink
             link.Ended += reason => Dispatcher.BeginInvoke(new Action(() =>
             {
                 network?.Release(peer);
+                if (assistance?.Matches(link) == true) assistance.Lost();
                 if (c.Session != link) return;
                 c.Session = null;
                 if (closing) return;
@@ -291,6 +296,7 @@ namespace DeskLink
             if (c.Online)
             {
                 if (!ConfirmInterruption(c.Messages)) return;
+                if (assistance?.Matches(c.Session) == true) assistance.Stop();
                 if (c.Trusted) network.Pause(c.Key);
                 c.Session.Dispose();
             }
@@ -313,6 +319,7 @@ namespace DeskLink
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             try
             {
+                if (assistance?.Matches(c.Session) == true) assistance.Stop();
                 network.Forget(c.Key); c.Session?.Dispose();
                 foreach (var item in c.Messages.Where(i => i.Queued).ToList()) CancelItem(c, item);
                 SyncDevices();
@@ -332,6 +339,7 @@ namespace DeskLink
             if (!exitRequested && Tray != null) { e.Cancel = true; Hide(); return; }
             if (closing || !endingSession && !ConfirmInterruption(conversations.Values.SelectMany(c => c.Messages))) { e.Cancel = true; if (!closing) exitRequested = false; return; }
             closing = true; rosterTimer.Stop();
+            assistance?.Stop();
             var active = conversations.Values.Select(c => c.Session).Where(s => s != null).ToArray();
             network?.Dispose();
             foreach (var link in active) link.Dispose();

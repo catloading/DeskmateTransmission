@@ -9,7 +9,7 @@ namespace DeskLink.Transfer
     internal enum Packet : byte
     {
         Hello = 1, Welcome, Text, FileStart, FileData, FileEnd, FileAbort, Ready, Receipt,
-        DurableText, Offer, Position, ResetPartial
+        DurableText, Offer, Position, ResetPartial, ScreenAssist
     }
 
     internal sealed class Peer : IDisposable

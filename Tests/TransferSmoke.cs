@@ -156,6 +156,7 @@ namespace DeskLink.Tests
             try
             {
                 if (args.Length == 2 && args[0] == "guest") Guest(args[1]);
+                else if (args.Length == 2 && args[0] == "assist-viewer") AssistanceSmoke.Viewer(args[1]);
                 else if (args.Length == 3 && args[0] == "v2-host") UpgradeSmoke.OldHost(args[1], args[2]);
                 else if (args.Length == 3 && args[0] == "delivery") DeliverySmoke.Guest(args[1], args[2]);
                 else
@@ -167,7 +168,11 @@ namespace DeskLink.Tests
                     {
                         if (args.Length == 2 && args[0] == "upgrade") { UpgradeSmoke.Run(root, Path.GetFullPath(args[1])); return 0; }
                         if (args.Length == 1 && args[0] == "desktop") { DesktopSmoke.Run(root); return 0; }
-                        Host(root); ReconnectSmoke.Run(root); DeliverySmoke.Run(root); DesktopSmoke.Run(root);
+                        if (args.Length == 1 && args[0] == "assist") { AssistanceSmoke.Run(root); return 0; }
+                        Host(root); ReconnectSmoke.Run(root); DeliverySmoke.Run(root);
+                        if (Assistance.DesktopSharing.Available) AssistanceSmoke.Run(root);
+                        else Console.WriteLine("SKIP: Windows Desktop Sharing is unavailable.");
+                        DesktopSmoke.Run(root);
                     }
                     finally
                     {

@@ -58,10 +58,11 @@ namespace DeskLink.Transfer
         internal bool Connected { get { return Volatile.Read(ref closed) == 0; } }
         internal Task Finished { get { return finished.Task; } }
 
-        internal TransferSession(Peer connection, Func<string> folder, LocalStore store = null)
+        internal TransferSession(Peer connection, Func<string> folder, LocalStore store = null, bool enableAssistance = false)
         {
             peer = connection;
             receiveFolder = folder;
+            advertiseAssistance = enableAssistance && store != null && connection.Device != null;
             if (store != null && connection.Device != null) inbox = new DeliveryInbox(store, connection.Device.Id, connection.Name);
         }
 
@@ -271,6 +272,9 @@ namespace DeskLink.Transfer
                 Guid id = new Guid(Wire.GetBytes(reader, 16));
                 switch (kind)
                 {
+                    case Packet.ScreenAssist:
+                        ReceiveAssistance(id, reader);
+                        break;
                     case Packet.DurableText: ReceiveDurableText(id, reader); break;
                     case Packet.Offer: ReceiveOffer(id, reader); break;
                     case Packet.Position: ReceivePosition(id, reader); break;
@@ -295,6 +299,8 @@ namespace DeskLink.Transfer
                     case Packet.Ready:
                     case Packet.Receipt:
                         var reply = new Reply { Ok = reader.ReadBoolean(), Error = Wire.GetString(reader, 1024) };
+                        if (id == Guid.Empty && kind == Packet.Receipt && reply.Ok && reply.Error == AssistanceCapability && advertiseAssistance)
+                            EnableAssistance();
                         if (id == Guid.Empty && kind == Packet.Receipt && reply.Ok && reply.Error == Capability && inbox != null)
                             capability.TrySetResult(true);
                         Pending item;
@@ -313,6 +319,7 @@ namespace DeskLink.Transfer
             try
             {
                 if (inbox != null) ReplyTo(Packet.Receipt, Guid.Empty, true, Capability);
+                if (advertiseAssistance) ReplyTo(Packet.Receipt, Guid.Empty, true, AssistanceCapability);
                 byte[] header = new byte[Wire.HeaderSize], data = new byte[Wire.MaxPayload];
                 while (Connected)
                 {

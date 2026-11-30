@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -10,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using DeskLink.Assistance;
 using DeskLink.Transfer;
 
 namespace DeskLink.Tests
@@ -58,6 +60,7 @@ namespace DeskLink.Tests
                 PumpUntil(() => main.Roster.Items.Cast<Conversation>().Any(c => c.Key == device));
                 var peer = main.Roster.Items.Cast<Conversation>().Single(c => c.Key == device);
                 main.Roster.SelectedItem = peer;
+                Check(main.AssistButton.Visibility == Visibility.Collapsed && !main.AssistButton.IsEnabled, "Offline assistance enabled");
                 main.Draft.Text = "窗口离线消息";
                 Check(main.SendButton.IsEnabled && main.FileButton.IsEnabled && main.FolderSend.IsEnabled, "Offline composer disabled");
                 main.SendButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -92,9 +95,11 @@ namespace DeskLink.Tests
                 using (var network = new DeviceNetwork(receiverStore.Root, "测试笔记本"))
                 {
                     TransferSession remote = null;
+                    var assistMessages = new ConcurrentQueue<AssistMessage>();
                     network.Connected += (connection, first) =>
                     {
-                        var session = new TransferSession(connection, () => receiverStore.Folder, receiverStore);
+                        var session = new TransferSession(connection, () => receiverStore.Folder, receiverStore, true);
+                        session.AssistanceReceived += assistMessages.Enqueue;
                         session.Ended += message => network.Release(connection);
                         remote = session; session.Start();
                     };
@@ -113,12 +118,64 @@ namespace DeskLink.Tests
                         Check(!main.IsVisible && restored.Messages.Any(i => i.Content == "后台收件"), "Tray background receive failed");
                         main.Tray.OpenActiveNotice();
                         Check(main.IsVisible && (Conversation)main.Roster.SelectedItem == restored, "Receipt notification did not reopen the sender conversation");
+                        if (DesktopSharing.Available) CheckAssistance(main, remote, assistMessages);
                     }
                     finally { remote?.Dispose(); remote?.Finished.Wait(3000); }
                 }
                 Console.WriteLine("PASS: actual WPF controls, offline send, clipboard bitmap preview/cancel and PNG, file-drop clipboard, ordinary paste, close-to-tray and conversation restore, file filters and retention; actual desktop queue automatically drained after restart; background delivery and notification activation opened the sender conversation.");
             }
             finally { main.Quit(); app.Shutdown(); }
+        }
+
+        private static void CheckAssistance(MainWindow main, TransferSession remote, ConcurrentQueue<AssistMessage> messages)
+        {
+            AssistanceWindow Window() => Application.Current.Windows.OfType<AssistanceWindow>().SingleOrDefault();
+            bool Answer(Guid id, AssistAction action) => messages.Any(m => m.Id == id && m.Action == action);
+            void Send(AssistMessage message) => remote.SendAssistance(message).GetAwaiter().GetResult();
+            void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => main.AssistButton.IsEnabled && remote.SupportsAssistance);
+            Click(main.AssistButton);
+            PumpUntil(() => Window() != null && messages.Any(m => m.Action == AssistAction.Request));
+            var outgoing = messages.Single(m => m.Action == AssistAction.Request);
+            var waiting = Window();
+            Check(waiting.ViewButton.Visibility == Visibility.Collapsed && waiting.ControlButton.Visibility == Visibility.Collapsed,
+                "Requester could grant itself control");
+            // Out-of-order grant and end must have no effect on this invitation.
+            var stale = Guid.NewGuid();
+            Send(AssistMessage.Grant(stale, true, "<wrong/>", "unused-stale-passphrase"));
+            Send(AssistMessage.End(stale, AssistEnd.Finished));
+            var overlap = Guid.NewGuid(); Send(AssistMessage.Request(overlap));
+            PumpUntil(() => messages.Any(m => m.Id == overlap && m.Reason == AssistEnd.Busy));
+            Check(Window() == waiting && waiting.Viewport.Visibility == Visibility.Collapsed, "Stale grant or end changed an outstanding request");
+            Click(waiting.EndButton);
+            PumpUntil(() => Window() == null && Answer(outgoing.Id, AssistAction.End));
+
+            var incoming = Guid.NewGuid();
+            Send(AssistMessage.Request(incoming)); Send(AssistMessage.Request(incoming));
+            PumpUntil(() => Window() != null);
+            var ask = Window();
+            Check(ask.ViewButton.IsVisible && ask.ControlButton.IsVisible && !Answer(incoming, AssistAction.GrantControl) &&
+                !Answer(incoming, AssistAction.GrantView), "Incoming request bypassed consent");
+            var busy = Guid.NewGuid(); Send(AssistMessage.Request(busy));
+            PumpUntil(() => messages.Any(m => m.Id == busy && m.Reason == AssistEnd.Busy));
+            Click(ask.EndButton);
+            PumpUntil(() => Window() == null && messages.Any(m => m.Id == incoming && m.Reason == AssistEnd.Declined));
+
+            foreach (bool control in new[] { false, true })
+            {
+                var id = Guid.NewGuid(); Send(AssistMessage.Request(id)); PumpUntil(() => Window() != null);
+                var share = Window(); Click(control ? share.ControlButton : share.ViewButton);
+                PumpUntil(() => Answer(id, control ? AssistAction.GrantControl : AssistAction.GrantView) || Window() == null);
+                Check(Window() == share && share.Topmost && share.EndButton.IsVisible, "Active sharer has no stop control: " + share.Outcome);
+                var grant = messages.Single(m => m.Id == id);
+                Check(grant.Password.Length >= 16 && grant.Ticket.Length > 0, "No one-time invitation");
+                // Do not attach a viewer to a full user desktop in this test.
+                Click(share.EndButton);
+                PumpUntil(() => Window() == null && Answer(id, AssistAction.End));
+            }
+            Send(AssistMessage.Request(Guid.NewGuid())); PumpUntil(() => Window() != null);
+            remote.Dispose(); PumpUntil(() => Window() == null && !main.AssistButton.IsEnabled);
+            Console.WriteLine("PASS: WPF assistance request/cancel, explicit view/control grants, decline, stale messages, busy, stop and disconnect.");
         }
 
         private static void CheckHistory(LocalStore store, string device)
