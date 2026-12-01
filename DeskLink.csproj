@@ -40,6 +40,7 @@
     <ApplicationDefinition Include="App.xaml" />
     <Page Include="MainWindow.xaml" />
     <Page Include="Assistance/AssistanceWindow.xaml" />
+    <Page Include="Assistance/ViewerStatusWindow.xaml" />
     <Page Include="PairWindow.xaml" />
     <Page Include="FileHistoryWindow.xaml" />
     <Page Include="ImagePreviewWindow.xaml" />

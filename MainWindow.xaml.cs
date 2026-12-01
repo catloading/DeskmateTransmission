@@ -221,7 +221,10 @@ namespace DeskLink
             FolderSend.IsEnabled = FileButton.IsEnabled = CanSend(c);
             AssistButton.Visibility = trusted && online ? Visibility.Visible : Visibility.Collapsed;
             AssistButton.IsEnabled = CanAssist(c, c?.Session);
-            AssistButton.ToolTip = AssistButton.IsEnabled ? "请求查看或操作对方的当前桌面" : "两端需要支持 Windows 桌面共享的同桌传 2.3 或更新版本";
+            bool sharingHere = assistance != null && assistance.IsSharing && assistance.Matches(c?.Session);
+            AssistButton.Content = sharingHere ? "结束共享" : assistance != null ? "当前协助" : "远程协助";
+            AssistButton.ToolTip = sharingHere ? "收回本次共享权限" : AssistButton.IsEnabled ? "打开远程协助" : "两端需要支持 Windows 桌面共享的同桌传 2.3 或更新版本";
+            if (sharingHere) ConversationHint.Text = assistance.AllowsControl ? "正在共享桌面 · 允许键鼠控制" : "正在共享桌面 · 仅观看";
             FileHistory.IsEnabled = c != null;
             if (trusted && !online) DraftHint.Text = "输入后加入待发送队列…";
             SendButton.IsEnabled = CanSend(c) && !string.IsNullOrWhiteSpace(Draft.Text);

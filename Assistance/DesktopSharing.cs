@@ -169,9 +169,13 @@ namespace DeskLink.Assistance
     {
         private IRDPSRAPIViewer viewer;
         private _IRDPSessionEvents_Event events;
-        private bool control;
+        private bool control, connected, foundZoomSettings;
+        private IMsRdpExtendedSettings legacyZoom;
+        private int remoteWidth, remoteHeight;
+        private uint appliedZoom = 100;
         internal event Action Connected;
         internal event Action<string> Ended;
+        internal event Action<int, int> RemoteSizeChanged;
 
         internal DesktopViewer() : base(DesktopSharing.ViewerClass) { Dock = DockStyle.Fill; }
 
@@ -185,8 +189,49 @@ namespace DeskLink.Assistance
             events.OnConnectionEstablished += Established;
             events.OnConnectionFailed += Failed;
             events.OnConnectionTerminated += Terminated;
+            events.OnSharedDesktopSettingsChanged += DesktopSettingsChanged;
+            EnableUpscaling();
             viewer.SmartSizing = true;
             viewer.Connect(ticket, displayName, grant.Password);
+        }
+
+        // The first method in the documented IMsRdpExtendedSettings vtable is put_Property(BSTR, VARIANT*).
+        [ComImport, Guid("302D8188-0052-4807-806A-362B628F9AC5"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IMsRdpExtendedSettings
+        {
+            void SetProperty([MarshalAs(UnmanagedType.BStr)] string name, [In, MarshalAs(UnmanagedType.Struct)] ref object value);
+        }
+
+        private delegate bool EnumChild(IntPtr child, IntPtr param);
+        [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumChild callback, IntPtr param);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport("atl.dll")] private static extern bool AtlAxWinInit();
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport("atl.dll")] private static extern int AtlAxGetControl(IntPtr host, [MarshalAs(UnmanagedType.IUnknown)] out object control);
+
+        // The sharing viewer hosts the RDP client in an ATL child. EnableZoom must be set before connecting.
+        private void EnableUpscaling()
+        {
+            if (!AtlAxWinInit()) return;
+            EnumChildWindows(Handle, (child, param) =>
+            {
+                if (AtlAxGetControl(child, out var control) != 0 || control == null) return true;
+                try
+                {
+                    var settings = control as IMsRdpExtendedSettings;
+                    if (settings == null) return true;
+                    foundZoomSettings = true;
+                    if (connected) legacyZoom = settings;
+                    else
+                    {
+                        object enable = true;
+                        try { settings.SetProperty("EnableZoom", ref enable); }
+                        catch (COMException) { legacyZoom = settings; }
+                    }
+                    return false;
+                }
+                finally { if (legacyZoom == null) Marshal.ReleaseComObject(control); }
+            }, IntPtr.Zero);
         }
 
         private void Established()
@@ -194,10 +239,50 @@ namespace DeskLink.Assistance
             if (viewer == null) return;
             try
             {
+                connected = true;
+                if (!foundZoomSettings) EnableUpscaling();
+                UpdateLegacyZoom();
                 viewer.RequestControl(control ? CTRL_LEVEL.CTRL_LEVEL_INTERACTIVE : CTRL_LEVEL.CTRL_LEVEL_VIEW);
                 Connected?.Invoke();
             }
             catch (COMException) { Failed(); }
+        }
+
+        private void DesktopSettingsChanged(int width, int height, int colorDepth)
+        {
+            if (width <= 0 || height <= 0) return;
+            remoteWidth = width; remoteHeight = height;
+            RemoteSizeChanged?.Invoke(width, height);
+            UpdateLegacyZoom();
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            UpdateLegacyZoom();
+        }
+
+        // Older clients expose ZoomLevel instead of the automatic above-native SmartSizing option.
+        private void UpdateLegacyZoom()
+        {
+            if (!connected || legacyZoom == null || viewer == null || remoteWidth == 0 || remoteHeight == 0) return;
+            double fit = Math.Min((double)ClientSize.Width / remoteWidth, (double)ClientSize.Height / remoteHeight);
+            uint percent = (uint)Math.Max(100, Math.Floor(fit * 100));
+            if (percent == appliedZoom) return;
+            bool leaveSmartSizing = appliedZoom == 100;
+            appliedZoom = percent;
+            try
+            {
+                if (leaveSmartSizing) viewer.SmartSizing = false;
+                object zoom = percent;
+                legacyZoom.SetProperty("ZoomLevel", ref zoom);
+                if (percent == 100) viewer.SmartSizing = true;
+            }
+            catch (COMException)
+            {
+                try { viewer.SmartSizing = true; } catch (COMException) { }
+                appliedZoom = 100;
+            }
         }
 
         private void Failed() { Ended?.Invoke("桌面连接未建立，请检查两端的局域网连接和专用网络防火墙许可。"); }
@@ -214,10 +299,12 @@ namespace DeskLink.Assistance
                         events.OnConnectionEstablished -= Established;
                         events.OnConnectionFailed -= Failed;
                         events.OnConnectionTerminated -= Terminated;
+                        events.OnSharedDesktopSettingsChanged -= DesktopSettingsChanged;
                     }
                     catch (COMException) { }
                     events = null;
                 }
+                if (legacyZoom != null) { Marshal.ReleaseComObject(legacyZoom); legacyZoom = null; }
                 try { viewer.Disconnect(); } catch (COMException) { }
                 viewer = null;
             }

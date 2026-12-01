@@ -15,11 +15,12 @@ namespace DeskLink.Tests
         private const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         private static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
 
-        private static readonly string Current = typeof(MainWindow).Assembly.GetName().Version.ToString(2);
+        private static readonly string Current = typeof(MainWindow).Assembly.GetName().Version.ToString(3);
 
         private static string LegacyVersion(Version version)
         {
-            Check(version == new Version(2, 0, 0, 0) || version == new Version(2, 2, 0, 0), "Expected an original 2.0 or 2.2 executable");
+            Check(version == new Version(2, 0, 0, 0) || version == new Version(2, 2, 0, 0) ||
+                version == new Version(2, 3, 0, 0), "Expected an original 2.0, 2.2 or 2.3 executable");
             return version.ToString(2);
         }
 
@@ -49,11 +50,12 @@ namespace DeskLink.Tests
                 Call(net, "Remember", peer);
                 var folder = new Func<string>(() => inbox);
                 Call(saved, "SetFolder", inbox);
-                using (var link = (IDisposable)(legacy == "2.0" ? Create("Transfer.TransferSession", peer, folder) :
-                    Create("Transfer.TransferSession", peer, folder, saved)))
+                object[] args = legacy == "2.0" ? new object[] { peer, folder } : legacy == "2.2" ?
+                    new object[] { peer, folder, saved } : new object[] { peer, folder, saved, true };
+                using (var link = (IDisposable)Create("Transfer.TransferSession", args))
                 {
                     Call(link, "Start");
-                    if (legacy == "2.2") Check(((Task<bool>)Call(link, "Negotiate")).GetAwaiter().GetResult(), "2.2 failed delivery negotiation");
+                    if (legacy != "2.0") Check(((Task<bool>)Call(link, "Negotiate")).GetAwaiter().GetResult(), "Old peer failed delivery negotiation");
                     Call(link, legacy == "2.0" ? "SendText" : "SendDurableText", Guid.NewGuid(), "来自 " + legacy);
                     Call(link, "SendFile", Guid.NewGuid(), Path.Combine(root, "old.txt"), null);
                     Check(SpinWait.SpinUntil(() => File.Exists(Path.Combine(root, "finished")), 30000), "Mixed-version file timed out");
@@ -85,14 +87,14 @@ namespace DeskLink.Tests
                             var incoming = new ConcurrentQueue<Received>(); link.ItemReceived += incoming.Enqueue;
                             link.Start();
                             bool durable = link.Negotiate().GetAwaiter().GetResult();
-                            Check(durable == (legacy == "2.2") && link.Connected, "Incorrect mixed-version delivery negotiation");
+                            Check(durable == (legacy != "2.0") && link.Connected, "Incorrect mixed-version delivery negotiation");
                             if (durable) link.SendDurableText(Guid.NewGuid(), "来自 " + Current);
                             else link.SendText(Guid.NewGuid(), "来自 " + Current);
                             link.SendFile(Guid.NewGuid(), Path.Combine(root, "new.txt"), null);
                             Check(SpinWait.SpinUntil(() => incoming.Any(r => r.Content == "来自 " + legacy) && File.Exists(Path.Combine(root, "new-in", "old.txt")), 15000),
                                 "New peer did not receive the legacy message/file");
                             Check(File.ReadAllText(Path.Combine(root, "new-in", "old.txt")) == legacy, "Mixed-version payload mismatch");
-                            Check(!link.SupportsAssistance, "Legacy peer advertised screen assistance");
+                            Check(link.SupportsAssistance == (legacy == "2.3"), "Wrong mixed-version screen assistance capability");
                             File.WriteAllText(Path.Combine(root, "finished"), "");
                             Check(child.WaitForExit(20000), "Old host did not finish");
                             Check(child.ExitCode == 0, child.StandardError.ReadToEnd());
@@ -126,7 +128,7 @@ namespace DeskLink.Tests
                     Check(new LocalStore(oldProfile).Load().Any(i => i.Content == "升级后自动连接"), "Delivery after upgrade failed");
                 }
             }
-            Console.WriteLine("PASS: original " + legacy + " executable and " + Current + " exchanged text/files, skipped unavailable screen assistance and reused the original history and device pairing after upgrade.");
+            Console.WriteLine("PASS: original " + legacy + " executable and " + Current + " exchanged text/files, negotiated the matching screen assistance capability and reused the original history and device pairing after upgrade.");
         }
     }
 }

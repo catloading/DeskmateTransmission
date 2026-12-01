@@ -166,16 +166,22 @@ namespace DeskLink.Tests
                 var id = Guid.NewGuid(); Send(AssistMessage.Request(id)); PumpUntil(() => Window() != null);
                 var share = Window(); Click(control ? share.ControlButton : share.ViewButton);
                 PumpUntil(() => Answer(id, control ? AssistAction.GrantControl : AssistAction.GrantView) || Window() == null);
-                Check(Window() == share && share.Topmost && share.EndButton.IsVisible, "Active sharer has no stop control: " + share.Outcome);
+                Check(Window() == share && share.IsSharing && !share.IsVisible && main.Tray.EndSharingItem.Available &&
+                    (string)main.AssistButton.Content == "结束共享", "Grant did not hide the dialog and expose local stop actions: " + share.Outcome);
+                share.Present(); share.Close();
+                Check(!share.IsVisible && share.IsSharing && Window() == share, "Closing the sharing notice ended the session");
+                var other = Guid.NewGuid(); Send(AssistMessage.Request(other));
+                PumpUntil(() => messages.Any(m => m.Id == other && m.Reason == AssistEnd.Busy));
                 var grant = messages.Single(m => m.Id == id);
                 Check(grant.Password.Length >= 16 && grant.Ticket.Length > 0, "No one-time invitation");
-                // Do not attach a viewer to a full user desktop in this test.
-                Click(share.EndButton);
+                if (control) AssistanceSmoke.VerifyHiddenShare(share, grant, remote.PeerAddress, main.Tray.EndSharingItem.PerformClick);
+                else Click(main.AssistButton);
                 PumpUntil(() => Window() == null && Answer(id, AssistAction.End));
+                Check(!main.Tray.EndSharingItem.Available && (string)main.AssistButton.Content == "远程协助", "Stale sharing controls after stop");
             }
             Send(AssistMessage.Request(Guid.NewGuid())); PumpUntil(() => Window() != null);
             remote.Dispose(); PumpUntil(() => Window() == null && !main.AssistButton.IsEnabled);
-            Console.WriteLine("PASS: WPF assistance request/cancel, explicit view/control grants, decline, stale messages, busy, stop and disconnect.");
+            Console.WriteLine("PASS: WPF assistance request/cancel, explicit view/control grants, decline, stale messages, busy, live frames after closing the sharer dialog, tray and conversation stop, and disconnect.");
         }
 
         private static void CheckHistory(LocalStore store, string device)

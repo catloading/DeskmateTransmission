@@ -17,9 +17,14 @@ namespace DeskLink.Assistance
         private readonly string peerName;
         private readonly Func<bool> stillPaired;
         private readonly DispatcherTimer deadline = new DispatcherTimer();
-        private SharedDesktop sharing;
+        internal SharedDesktop SharingSession { get; private set; }
         private DesktopViewer viewer;
+        private ViewerStatusWindow status;
+        private int remoteWidth, remoteHeight;
         internal string Outcome { get; private set; }
+        internal bool IsSharing { get { return stage == Stage.OpeningShare || stage == Stage.Sharing; } }
+        internal bool AllowsControl { get; private set; }
+        internal event Action SharingStarted;
 
         internal AssistanceWindow(TransferSession link, Guid id, string name, bool incoming, Func<bool> stillPaired)
         {
@@ -27,7 +32,7 @@ namespace DeskLink.Assistance
             stage = incoming ? Stage.Asking : Stage.Requesting;
             InitializeComponent(); Title = name + " · 远程协助";
             Heading.Text = incoming ? name + " 请求查看你的桌面" : "等待 " + name + " 允许共享";
-            Detail.Text = incoming ? "请选择本次权限。共享的是你当前的 Windows 桌面，你可以随时结束。" : "对方确认后，这个窗口会显示对方正在使用的桌面。";
+            Detail.Text = incoming ? "请选择本次权限。共享后此窗口会收起，你可以在设备会话或同桌传托盘菜单中结束共享。" : "对方确认后，这个窗口会显示对方正在使用的桌面。";
             EndButton.Content = incoming ? "拒绝" : "取消请求";
             if (incoming)
             {
@@ -69,24 +74,27 @@ namespace DeskLink.Assistance
             if (!stillPaired()) { Lost(); return; }
             stage = Stage.OpeningShare;
             ViewButton.Visibility = ControlButton.Visibility = Visibility.Collapsed;
-            EndButton.Content = "结束共享"; Topmost = true;
+            AllowsControl = control;
+            EndButton.Content = "结束共享"; Topmost = false;
             Heading.Text = "等待 " + peerName + " 连接桌面";
             Detail.Text = control ? "本次已允许对方使用鼠标和键盘。" : "本次仅允许观看。";
             SetDeadline(35);
             try
             {
-                sharing = new SharedDesktop(id, link.PeerAddress, control);
-                sharing.Connected += () => Later(() =>
+                SharingSession = new SharedDesktop(id, link.PeerAddress, control);
+                SharingSession.Connected += () => Later(() =>
                 {
                     if (stage != Stage.OpeningShare) return;
                     stage = Stage.Sharing; deadline.Stop();
                     Heading.Text = "正在向 " + peerName + " 共享桌面";
                 });
-                sharing.Ended += () => Later(() => End(AssistEnd.Finished, true, "屏幕共享已结束。"));
+                SharingSession.Ended += () => Later(() => End(AssistEnd.Finished, true, "屏幕共享已结束。"));
                 string password = DesktopSharing.NewPassword();
-                string ticket = sharing.Open(link.LocalAddress, password);
-                if (stage == Stage.OpeningShare && stillPaired()) Post(AssistMessage.Grant(id, control, ticket, password));
-                else Lost();
+                string ticket = SharingSession.Open(link.LocalAddress, password);
+                if (stage != Stage.OpeningShare || !stillPaired()) { Lost(); return; }
+                SharingStarted?.Invoke();
+                Hide();
+                Post(AssistMessage.Grant(id, control, ticket, password));
             }
             catch (Exception ex) { NativeFailure(ex); }
         }
@@ -102,8 +110,7 @@ namespace DeskLink.Assistance
             if (!stillPaired()) { Lost(); return; }
             stage = Stage.OpeningViewer; SetDeadline(35);
             bool control = message.Action == AssistAction.GrantControl;
-            Heading.Text = peerName + " 的桌面"; EndButton.Content = "结束协助";
-            Detail.Text = "正在连接桌面…";
+            Actions.Visibility = Visibility.Collapsed;
             SizeToContent = SizeToContent.Manual; ResizeMode = ResizeMode.CanResize;
             Width = Math.Min(1000, SystemParameters.WorkArea.Width);
             Height = Math.Min(710, SystemParameters.WorkArea.Height);
@@ -113,12 +120,21 @@ namespace DeskLink.Assistance
             Viewport.Visibility = Visibility.Visible;
             try
             {
+                status = new ViewerStatusWindow(this, link, control);
                 viewer = new DesktopViewer(); DesktopSurface.Child = viewer;
+                Viewport.SizeChanged += (s, e) => FitDesktop();
+                viewer.RemoteSizeChanged += (width, height) => Later(() =>
+                {
+                    if (stage != Stage.OpeningViewer && stage != Stage.Viewing) return;
+                    remoteWidth = width; remoteHeight = height;
+                    status.SetResolution(width, height); FitDesktop();
+                });
+                status.Open();
                 viewer.Connected += () => Later(() =>
                 {
                     if (stage != Stage.OpeningViewer) return;
                     stage = Stage.Viewing; deadline.Stop();
-                    Detail.Text = control ? "对方已允许你使用鼠标和键盘。" : "仅观看 · 对方保留鼠标和键盘控制权。";
+                    status.Connected();
                 });
                 viewer.Ended += reason => Later(() => End(stage == Stage.OpeningViewer ? AssistEnd.Unavailable : AssistEnd.Finished, true, reason));
                 Later(() =>
@@ -130,6 +146,14 @@ namespace DeskLink.Assistance
                 });
             }
             catch (Exception ex) { NativeFailure(ex); }
+        }
+
+        private void FitDesktop()
+        {
+            if (remoteWidth <= 0 || remoteHeight <= 0 || Viewport.ActualWidth <= 0 || Viewport.ActualHeight <= 0) return;
+            double scale = Math.Min(Viewport.ActualWidth / remoteWidth, Viewport.ActualHeight / remoteHeight);
+            DesktopSurface.Width = remoteWidth * scale;
+            DesktopSurface.Height = remoteHeight * scale;
         }
 
         private void Later(Action action)
@@ -152,6 +176,14 @@ namespace DeskLink.Assistance
         private void PowerChanged(object sender, PowerModeChangedEventArgs e)
         {
             if (e.Mode == PowerModes.Suspend) Later(() => End(AssistEnd.Finished, true, "电脑进入睡眠，屏幕协助已结束。"));
+        }
+
+        internal void Present()
+        {
+            if (stage == Stage.Finished) return;
+            if (!IsVisible) Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
         }
 
         internal void Lost() { End(AssistEnd.Finished, false, "设备连接已断开，屏幕协助已结束。"); }
@@ -182,9 +214,10 @@ namespace DeskLink.Assistance
             stage = Stage.Finished; Outcome = text; deadline.Stop();
             SystemEvents.SessionSwitch -= SessionSwitched;
             SystemEvents.PowerModeChanged -= PowerChanged;
-            try { sharing?.Dispose(); }
+            try { SharingSession?.Dispose(); }
             finally
             {
+                status?.Close(); status = null;
                 if (viewer != null) { DesktopSurface.Child = null; viewer.Dispose(); }
                 if (notify && link.Connected) Post(AssistMessage.End(id, reason));
             }
@@ -192,8 +225,15 @@ namespace DeskLink.Assistance
 
         protected override void OnClosing(CancelEventArgs e)
         {
-            if (stage != Stage.Finished) Finish(stage == Stage.Asking ? AssistEnd.Declined : AssistEnd.Finished, true, null);
+            if (IsSharing) { e.Cancel = true; Hide(); }
+            else if (stage != Stage.Finished) Finish(stage == Stage.Asking ? AssistEnd.Declined : AssistEnd.Finished, true, null);
             base.OnClosing(e);
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            if (stage != Stage.Finished) Finish(AssistEnd.Finished, true, null);
+            base.OnClosed(e);
         }
 
         protected override void OnPreviewKeyDown(KeyEventArgs e)

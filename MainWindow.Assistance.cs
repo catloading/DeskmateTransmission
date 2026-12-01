@@ -53,8 +53,13 @@ namespace DeskLink
 
         private void RequestAssistance(object sender, RoutedEventArgs e)
         {
-            if (assistance != null) { assistance.Activate(); return; }
             var c = selected; var link = c?.Session;
+            if (assistance != null)
+            {
+                if (assistance.IsSharing && assistance.Matches(link)) assistance.Stop();
+                else assistance.Present();
+                return;
+            }
             if (CanAssist(c, link)) OpenAssistance(c, link, Guid.NewGuid(), false);
         }
 
@@ -62,9 +67,18 @@ namespace DeskLink
         {
             var window = new AssistanceWindow(link, id, c.DisplayName, incoming, () => CanAssist(c, link));
             assistance = window;
+            window.SharingStarted += () =>
+            {
+                Tray?.SetSharing(c.DisplayName, window.AllowsControl, window.Stop);
+                UpdateView();
+            };
             window.Closed += (s, e) =>
             {
-                if (assistance == window) assistance = null;
+                if (assistance == window)
+                {
+                    assistance = null;
+                    Tray?.SetSharing(null, false, null);
+                }
                 if (!closing)
                 {
                     UpdateView();

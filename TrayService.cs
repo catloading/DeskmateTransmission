@@ -15,6 +15,8 @@ namespace DeskLink
         private readonly Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
         private readonly Icon image;
         private Notice active;
+        internal Forms.ToolStripMenuItem EndSharingItem { get; }
+        private Action endSharing;
         private readonly DispatcherTimer expiry = new DispatcherTimer();
 
         internal TrayService(Action show, Action quit)
@@ -22,12 +24,22 @@ namespace DeskLink
             using (var stream = Application.GetResourceStream(new Uri("/同桌传;component/Assets/desklink.ico", UriKind.Relative)).Stream)
             using (var source = new Icon(stream)) image = (Icon)source.Clone();
             menu.Items.Add("打开同桌传", null, (s, e) => show());
+            EndSharingItem = new Forms.ToolStripMenuItem("结束屏幕共享", null, (s, e) => endSharing?.Invoke()) { Visible = false };
+            menu.Items.Add(EndSharingItem);
             menu.Items.Add("退出", null, (s, e) => quit());
             icon = new Forms.NotifyIcon { Icon = image, Text = "同桌传", ContextMenuStrip = menu, Visible = true };
             icon.DoubleClick += (s, e) => show();
             expiry.Tick += (s, e) => FinishNotice();
             icon.BalloonTipClicked += (s, e) => OpenActiveNotice();
             icon.BalloonTipClosed += (s, e) => FinishNotice();
+        }
+
+        internal void SetSharing(string peerName, bool control, Action stop)
+        {
+            endSharing = stop;
+            EndSharingItem.Visible = stop != null;
+            EndSharingItem.ToolTipText = peerName;
+            icon.Text = stop == null ? "同桌传" : control ? "同桌传 · 正在共享桌面（允许键鼠）" : "同桌传 · 正在共享桌面（仅观看）";
         }
 
         internal void OpenActiveNotice()

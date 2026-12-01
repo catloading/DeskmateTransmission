@@ -5,7 +5,7 @@
     WindowStartupLocation="CenterScreen" Background="#FAFBF8" Foreground="{StaticResource Ink}"
     FontFamily="{StaticResource UiFont}" Icon="/同桌传;component/Assets/desklink.ico" UseLayoutRounding="True">
   <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <StackPanel Margin="18,14,18,14">
+    <StackPanel x:Name="Actions" Margin="18,14,18,14">
       <TextBlock x:Name="Heading" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
       <TextBlock x:Name="Detail" Style="{StaticResource Quiet}" Margin="0,5,0,9" TextWrapping="Wrap"/>
       <WrapPanel HorizontalAlignment="Right">
@@ -14,7 +14,7 @@
         <Button x:Name="ControlButton" Click="GrantControl" Content="允许键鼠控制" Visibility="Collapsed"/>
       </WrapPanel>
     </StackPanel>
-    <Border Grid.Row="1" x:Name="Viewport" Visibility="Collapsed" Background="#182420">
+    <Border Grid.Row="1" x:Name="Viewport" Visibility="Collapsed" Background="#101715">
       <wfi:WindowsFormsHost x:Name="DesktopSurface"/>
     </Border>
   </Grid>

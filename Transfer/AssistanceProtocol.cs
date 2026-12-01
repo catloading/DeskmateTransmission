@@ -79,6 +79,23 @@ namespace DeskLink.Transfer
         internal event Action AssistanceAvailable;
         internal event Action<AssistMessage> AssistanceReceived;
 
+        // Windows SIO_TCP_INFO, version 0 (mstcpip.h). RttUs is the paired socket's last smoothed RTT.
+        internal double? PairedRoundTripMs()
+        {
+            const int tcpInfo = unchecked((int)0xD8000027), rttOffset = 20;
+            try
+            {
+                var socket = peer.Client.Client;
+                if (!Connected || socket == null) return null;
+                var info = new byte[88];
+                if (socket.IOControl(tcpInfo, new byte[4], info) < rttOffset + 4) return null;
+                uint microseconds = BitConverter.ToUInt32(info, rttOffset);
+                return microseconds == 0 ? (double?)null : microseconds / 1000.0;
+            }
+            catch (Exception ex) when (ex is SocketException || ex is ObjectDisposedException || ex is NotSupportedException ||
+                ex is System.Security.SecurityException) { return null; }
+        }
+
         private void EnableAssistance()
         {
             if (Interlocked.Exchange(ref remoteAssistance, 1) == 0) AssistanceAvailable?.Invoke();
